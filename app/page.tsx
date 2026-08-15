@@ -3,14 +3,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 
 type Cliente = { id: string; nome: string; telefone: string; enviado: boolean; enviadoEm?: string };
-
-const mensagens = [
-  "Oi, {nome}! Percebemos que você deixou alguns itens no carrinho. Posso ajudar você a finalizar sua compra? 🛒💚",
-  "Olá, {nome}! Seu carrinho ainda está esperando por você 😊 Se precisar de ajuda para concluir o pedido, é só me chamar!",
-  "Oi, {nome}! Passando para lembrar que os produtos escolhidos ainda estão no seu carrinho. Quer ajuda para finalizar? ✨",
-  "Olá, {nome}! Ficou alguma dúvida antes de concluir sua compra? Estou por aqui para ajudar no que precisar. 💬",
-  "Oi, {nome}! Vi que sua compra não foi concluída. Se aconteceu algum problema no pagamento ou no site, posso ajudar! 🤝",
-];
+type Modelo = { id: string; titulo: string; texto: string };
 
 const exemplos: Cliente[] = [];
 
@@ -20,7 +13,9 @@ export default function Home() {
   const [telefone, setTelefone] = useState("");
   const [lote, setLote] = useState("");
   const [mostrarLote, setMostrarLote] = useState(false);
-  const [mensagem, setMensagem] = useState(mensagens[0]);
+  const [mensagem, setMensagem] = useState("");
+  const [modelos, setModelos] = useState<Modelo[]>([]);
+  const [tituloModelo, setTituloModelo] = useState("");
   const [busca, setBusca] = useState("");
   const [filtro, setFiltro] = useState<"todos" | "pendentes" | "enviados">("todos");
   const [erro, setErro] = useState("");
@@ -30,8 +25,10 @@ export default function Home() {
     try {
       const dados = localStorage.getItem("carinhozap-clientes");
       const texto = localStorage.getItem("carinhozap-mensagem");
+      const modelosSalvos = localStorage.getItem("carinhozap-modelos");
       if (dados) setClientes(JSON.parse(dados));
       if (texto) setMensagem(texto);
+      if (modelosSalvos) setModelos(JSON.parse(modelosSalvos));
     } catch { /* mantém a lista vazia se os dados locais estiverem inválidos */ }
     setCarregado(true);
   }, []);
@@ -40,7 +37,8 @@ export default function Home() {
     if (!carregado) return;
     localStorage.setItem("carinhozap-clientes", JSON.stringify(clientes));
     localStorage.setItem("carinhozap-mensagem", mensagem);
-  }, [clientes, mensagem, carregado]);
+    localStorage.setItem("carinhozap-modelos", JSON.stringify(modelos));
+  }, [clientes, mensagem, modelos, carregado]);
 
   const enviados = clientes.filter((cliente) => cliente.enviado).length;
   const pendentes = clientes.length - enviados;
@@ -89,10 +87,18 @@ export default function Home() {
   }
 
   function abrirWhatsApp(cliente: Cliente) {
+    if (!mensagem.trim()) { setErro("Escreva ou selecione uma mensagem antes de abrir o WhatsApp."); return; }
     const numero = limparNumero(cliente.telefone);
     const numeroComPais = numero.startsWith("55") ? numero : `55${numero}`;
     const texto = mensagem.replaceAll("{nome}", cliente.nome || "tudo bem");
     window.open(`https://wa.me/${numeroComPais}?text=${encodeURIComponent(texto)}`, "_blank", "noopener,noreferrer");
+  }
+
+  function salvarModelo() {
+    if (!tituloModelo.trim()) { setErro("Dê um nome para o modelo."); return; }
+    if (!mensagem.trim()) { setErro("Escreva a mensagem que deseja salvar."); return; }
+    setModelos((atuais) => [{ id: crypto.randomUUID(), titulo: tituloModelo.trim(), texto: mensagem.trim() }, ...atuais]);
+    setTituloModelo(""); setErro("");
   }
 
   return (
@@ -110,19 +116,21 @@ export default function Home() {
             <div className="heart">✦</div>
             <div><h2 id="campaign-title">Mensagem da campanha</h2><p>Escolha um modelo ou personalize antes dos envios.</p></div>
           </div>
-          <fieldset>
-            <legend>Modelos para carrinho abandonado</legend>
-            <div className="message-list">
-              {mensagens.map((texto, index) => (
-                <button type="button" className={mensagem === texto ? "message selected" : "message"} onClick={() => setMensagem(texto)} key={texto}>
-                  <span>{["🛒", "😊", "✨", "💬", "🤝"][index]}</span><p>{texto}</p><b aria-hidden="true">{mensagem === texto ? "✓" : ""}</b>
-                </button>
-              ))}
-            </div>
-          </fieldset>
-          <label htmlFor="mensagem">Mensagem personalizada</label>
+          <label htmlFor="mensagem">Escreva sua mensagem</label>
           <textarea id="mensagem" rows={5} maxLength={700} value={mensagem} onChange={(e) => setMensagem(e.target.value)} />
           <div className="editor-help"><span>Use <b>{"{nome}"}</b> para colocar o nome de cada cliente.</span><span>{mensagem.length}/700</span></div>
+          <div className="save-template">
+            <div><label htmlFor="titulo-modelo">Nome do modelo</label><input id="titulo-modelo" placeholder="Ex.: Primeira tentativa" value={tituloModelo} onChange={(e) => setTituloModelo(e.target.value)} /></div>
+            <button type="button" onClick={salvarModelo}>Salvar como modelo</button>
+          </div>
+          <div className="my-templates">
+            <div className="template-title"><strong>Meus modelos</strong><span>{modelos.length} {modelos.length === 1 ? "modelo" : "modelos"}</span></div>
+            {!modelos.length && <div className="template-empty">Você ainda não criou nenhum modelo. Escreva sua mensagem acima e clique em “Salvar como modelo”.</div>}
+            {modelos.map((modelo) => <div className={mensagem === modelo.texto ? "template-row active-template" : "template-row"} key={modelo.id}>
+              <button className="template-select" type="button" onClick={() => { setMensagem(modelo.texto); setErro(""); }}><strong>{modelo.titulo}</strong><span>{modelo.texto}</span></button>
+              <button className="template-delete" type="button" aria-label={`Excluir modelo ${modelo.titulo}`} onClick={() => setModelos((atuais) => atuais.filter((item) => item.id !== modelo.id))}>×</button>
+            </div>)}
+          </div>
         </section>
 
         <section className="card contacts-card" aria-labelledby="contacts-title">
