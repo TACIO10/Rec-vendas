@@ -1,122 +1,174 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
+
+type Cliente = { id: string; nome: string; telefone: string; enviado: boolean; enviadoEm?: string };
 
 const mensagens = [
-  "Passei só para te lembrar o quanto você é especial para mim. Espero que seu dia seja lindo! 💛",
-  "Um carinho em forma de mensagem: que hoje não faltem motivos para você sorrir. 😊",
-  "Estou pensando em você e mandando um abraço bem apertado, cheio de carinho! 🤗",
-  "Você deixa meus dias mais bonitos. Obrigado por existir e fazer parte da minha vida! ✨",
-  "Que seu coração fique leve e seu dia seja cheio de coisas boas. Você merece! 🌷",
+  "Oi, {nome}! Percebemos que você deixou alguns itens no carrinho. Posso ajudar você a finalizar sua compra? 🛒💚",
+  "Olá, {nome}! Seu carrinho ainda está esperando por você 😊 Se precisar de ajuda para concluir o pedido, é só me chamar!",
+  "Oi, {nome}! Passando para lembrar que os produtos escolhidos ainda estão no seu carrinho. Quer ajuda para finalizar? ✨",
+  "Olá, {nome}! Ficou alguma dúvida antes de concluir sua compra? Estou por aqui para ajudar no que precisar. 💬",
+  "Oi, {nome}! Vi que sua compra não foi concluída. Se aconteceu algum problema no pagamento ou no site, posso ajudar! 🤝",
 ];
 
+const exemplos: Cliente[] = [];
+
 export default function Home() {
+  const [clientes, setClientes] = useState<Cliente[]>(exemplos);
+  const [nome, setNome] = useState("");
   const [telefone, setTelefone] = useState("");
+  const [lote, setLote] = useState("");
+  const [mostrarLote, setMostrarLote] = useState(false);
   const [mensagem, setMensagem] = useState(mensagens[0]);
+  const [busca, setBusca] = useState("");
+  const [filtro, setFiltro] = useState<"todos" | "pendentes" | "enviados">("todos");
   const [erro, setErro] = useState("");
+  const [carregado, setCarregado] = useState(false);
 
-  const numeroLimpo = useMemo(() => telefone.replace(/\D/g, ""), [telefone]);
+  useEffect(() => {
+    try {
+      const dados = localStorage.getItem("carinhozap-clientes");
+      const texto = localStorage.getItem("carinhozap-mensagem");
+      if (dados) setClientes(JSON.parse(dados));
+      if (texto) setMensagem(texto);
+    } catch { /* mantém a lista vazia se os dados locais estiverem inválidos */ }
+    setCarregado(true);
+  }, []);
 
-  function abrirWhatsApp(event: FormEvent) {
+  useEffect(() => {
+    if (!carregado) return;
+    localStorage.setItem("carinhozap-clientes", JSON.stringify(clientes));
+    localStorage.setItem("carinhozap-mensagem", mensagem);
+  }, [clientes, mensagem, carregado]);
+
+  const enviados = clientes.filter((cliente) => cliente.enviado).length;
+  const pendentes = clientes.length - enviados;
+  const progresso = clientes.length ? Math.round((enviados / clientes.length) * 100) : 0;
+  const listaFiltrada = useMemo(() => clientes.filter((cliente) => {
+    const termo = busca.toLowerCase();
+    const combina = cliente.nome.toLowerCase().includes(termo) || cliente.telefone.includes(termo);
+    const status = filtro === "todos" || (filtro === "enviados" ? cliente.enviado : !cliente.enviado);
+    return combina && status;
+  }), [clientes, busca, filtro]);
+
+  function limparNumero(valor: string) { return valor.replace(/\D/g, ""); }
+
+  function adicionarCliente(event: FormEvent) {
     event.preventDefault();
+    const numero = limparNumero(telefone);
+    if (numero.length < 10) { setErro("Digite um número completo, com DDD."); return; }
+    if (clientes.some((cliente) => limparNumero(cliente.telefone) === numero)) { setErro("Esse número já está na lista."); return; }
+    setClientes((atuais) => [{ id: crypto.randomUUID(), nome: nome.trim(), telefone: numero, enviado: false }, ...atuais]);
+    setNome(""); setTelefone(""); setErro("");
+  }
 
-    if (numeroLimpo.length < 10) {
-      setErro("Digite o número completo, com DDD. Exemplo: 11 99999-9999.");
-      return;
-    }
+  function adicionarEmLote() {
+    const linhas = lote.split(/\r?\n/).map((linha) => linha.trim()).filter(Boolean);
+    const existentes = new Set(clientes.map((cliente) => limparNumero(cliente.telefone)));
+    const novos: Cliente[] = [];
+    linhas.forEach((linha) => {
+      const partes = linha.split(/[,;\t]/).map((parte) => parte.trim());
+      const possivelNumero = partes.length > 1 ? partes[partes.length - 1] : partes[0];
+      const numero = limparNumero(possivelNumero);
+      const nomeCliente = partes.length > 1 ? partes.slice(0, -1).join(" ") : "";
+      if (numero.length >= 10 && !existentes.has(numero)) {
+        novos.push({ id: crypto.randomUUID(), nome: nomeCliente, telefone: numero, enviado: false });
+        existentes.add(numero);
+      }
+    });
+    if (!novos.length) { setErro("Não encontrei números novos e válidos. Use uma linha por cliente."); return; }
+    setClientes((atuais) => [...novos, ...atuais]);
+    setLote(""); setMostrarLote(false); setErro("");
+  }
 
-    if (!mensagem.trim()) {
-      setErro("Escreva ou escolha uma mensagem de carinho.");
-      return;
-    }
+  function alternarEnviado(id: string) {
+    setClientes((atuais) => atuais.map((cliente) => cliente.id === id
+      ? { ...cliente, enviado: !cliente.enviado, enviadoEm: !cliente.enviado ? new Date().toLocaleString("pt-BR") : undefined }
+      : cliente));
+  }
 
-    setErro("");
-    const numeroComPais = numeroLimpo.startsWith("55")
-      ? numeroLimpo
-      : `55${numeroLimpo}`;
-    const link = `https://wa.me/${numeroComPais}?text=${encodeURIComponent(mensagem.trim())}`;
-    window.open(link, "_blank", "noopener,noreferrer");
+  function abrirWhatsApp(cliente: Cliente) {
+    const numero = limparNumero(cliente.telefone);
+    const numeroComPais = numero.startsWith("55") ? numero : `55${numero}`;
+    const texto = mensagem.replaceAll("{nome}", cliente.nome || "tudo bem");
+    window.open(`https://wa.me/${numeroComPais}?text=${encodeURIComponent(texto)}`, "_blank", "noopener,noreferrer");
   }
 
   return (
     <main>
-      <section className="hero">
+      <section className="hero compact-hero">
         <div className="brand"><span>💚</span> CarinhoZap</div>
-        <p className="eyebrow">UM GESTO SIMPLES, UM DIA MAIS BONITO</p>
-        <h1>Mande carinho.<br /><em>Faça alguém sorrir.</em></h1>
-        <p className="intro">Escolha uma mensagem especial, coloque o número e abra o WhatsApp com tudo prontinho.</p>
-        <div className="steps" aria-label="Como funciona">
-          <span><b>1</b> Coloque o número</span>
-          <i>→</i>
-          <span><b>2</b> Escolha a mensagem</span>
-          <i>→</i>
-          <span><b>3</b> Envie no WhatsApp</span>
-        </div>
+        <p className="eyebrow">RECUPERAÇÃO DE CARRINHOS ABANDONADOS</p>
+        <h1>Recupere vendas.<br /><em>Um cliente de cada vez.</em></h1>
+        <p className="intro">Organize os contatos, envie mensagens pelo WhatsApp e acompanhe o trabalho da sua equipe sem perder ninguém da lista.</p>
       </section>
 
-      <section className="card" aria-labelledby="form-title">
-        <div className="card-heading">
-          <div className="heart">♥</div>
-          <div>
-            <h2 id="form-title">Prepare seu carinho</h2>
-            <p>Leva menos de um minuto.</p>
+      <div className="workspace">
+        <section className="card campaign-card" aria-labelledby="campaign-title">
+          <div className="card-heading">
+            <div className="heart">✦</div>
+            <div><h2 id="campaign-title">Mensagem da campanha</h2><p>Escolha um modelo ou personalize antes dos envios.</p></div>
           </div>
-        </div>
-
-        <form onSubmit={abrirWhatsApp}>
-          <label htmlFor="telefone">Número do WhatsApp</label>
-          <div className="phone-row">
-            <span className="country">🇧🇷 +55</span>
-            <input
-              id="telefone"
-              type="tel"
-              inputMode="tel"
-              autoComplete="tel"
-              placeholder="(11) 99999-9999"
-              value={telefone}
-              onChange={(e) => { setTelefone(e.target.value); setErro(""); }}
-              aria-describedby="phone-help"
-            />
-          </div>
-          <small id="phone-help">Inclua o DDD. O código do Brasil (+55) já será adicionado.</small>
-
           <fieldset>
-            <legend>Escolha uma mensagem</legend>
+            <legend>Modelos para carrinho abandonado</legend>
             <div className="message-list">
               {mensagens.map((texto, index) => (
-                <button
-                  type="button"
-                  className={mensagem === texto ? "message selected" : "message"}
-                  onClick={() => { setMensagem(texto); setErro(""); }}
-                  key={texto}
-                >
-                  <span>{["💛", "😊", "🤗", "✨", "🌷"][index]}</span>
-                  <p>{texto}</p>
-                  <b aria-hidden="true">{mensagem === texto ? "✓" : ""}</b>
+                <button type="button" className={mensagem === texto ? "message selected" : "message"} onClick={() => setMensagem(texto)} key={texto}>
+                  <span>{["🛒", "😊", "✨", "💬", "🤝"][index]}</span><p>{texto}</p><b aria-hidden="true">{mensagem === texto ? "✓" : ""}</b>
                 </button>
               ))}
             </div>
           </fieldset>
+          <label htmlFor="mensagem">Mensagem personalizada</label>
+          <textarea id="mensagem" rows={5} maxLength={700} value={mensagem} onChange={(e) => setMensagem(e.target.value)} />
+          <div className="editor-help"><span>Use <b>{"{nome}"}</b> para colocar o nome de cada cliente.</span><span>{mensagem.length}/700</span></div>
+        </section>
 
-          <label htmlFor="mensagem">Personalize se quiser</label>
-          <textarea
-            id="mensagem"
-            rows={4}
-            maxLength={500}
-            value={mensagem}
-            onChange={(e) => { setMensagem(e.target.value); setErro(""); }}
-          />
-          <div className="counter">{mensagem.length}/500</div>
+        <section className="card contacts-card" aria-labelledby="contacts-title">
+          <div className="card-heading split-heading">
+            <div className="heading-copy"><div className="heart">☷</div><div><h2 id="contacts-title">Lista de clientes</h2><p>Controle quem já recebeu a mensagem.</p></div></div>
+            <button className="outline-button" type="button" onClick={() => setMostrarLote(!mostrarLote)}>+ Adicionar vários</button>
+          </div>
 
+          <div className="stats">
+            <div><b>{clientes.length}</b><span>Total</span></div><div><b>{pendentes}</b><span>Pendentes</span></div><div className="success-stat"><b>{enviados}</b><span>Enviados</span></div>
+            <div className="progress-block"><span><b>{progresso}%</b> concluído</span><div className="progress"><i style={{ width: `${progresso}%` }} /></div></div>
+          </div>
+
+          <form className="add-form" onSubmit={adicionarCliente}>
+            <div><label htmlFor="nome">Nome do cliente</label><input id="nome" placeholder="Ex.: Maria" value={nome} onChange={(e) => setNome(e.target.value)} /></div>
+            <div><label htmlFor="telefone">WhatsApp com DDD</label><input id="telefone" type="tel" inputMode="tel" placeholder="(11) 99999-9999" value={telefone} onChange={(e) => { setTelefone(e.target.value); setErro(""); }} /></div>
+            <button className="add-button" type="submit">Adicionar</button>
+          </form>
+
+          {mostrarLote && <div className="bulk-box"><label htmlFor="lote">Cole um cliente por linha</label><textarea id="lote" rows={5} placeholder={"Maria, 11999999999\nJoão, 21988888888\n31977777777"} value={lote} onChange={(e) => setLote(e.target.value)} /><div><small>Você pode usar “Nome, número” ou somente o número.</small><button type="button" onClick={adicionarEmLote}>Adicionar à lista</button></div></div>}
           {erro && <p className="error" role="alert">{erro}</p>}
 
-          <button className="send" type="submit">
-            <span>◉</span> Abrir no WhatsApp
-          </button>
-          <p className="privacy">🔒 Seu número e sua mensagem não ficam salvos aqui.</p>
-        </form>
-      </section>
-      <footer>Feito para espalhar afeto, uma mensagem de cada vez. 💚</footer>
+          <div className="list-toolbar">
+            <input aria-label="Buscar clientes" placeholder="🔎 Buscar nome ou número" value={busca} onChange={(e) => setBusca(e.target.value)} />
+            <div className="filters" aria-label="Filtrar contatos">
+              {(["todos", "pendentes", "enviados"] as const).map((item) => <button type="button" className={filtro === item ? "active" : ""} onClick={() => setFiltro(item)} key={item}>{item[0].toUpperCase() + item.slice(1)}</button>)}
+            </div>
+          </div>
+
+          <div className="contact-list">
+            {!listaFiltrada.length && <div className="empty"><span>🛒</span><h3>{clientes.length ? "Nenhum cliente neste filtro" : "Sua lista está vazia"}</h3><p>{clientes.length ? "Escolha outro filtro ou faça uma nova busca." : "Adicione o primeiro contato acima para começar a recuperar suas vendas."}</p></div>}
+            {listaFiltrada.map((cliente) => (
+              <article className={cliente.enviado ? "contact sent-contact" : "contact"} key={cliente.id}>
+                <label className="check" title="Marcar como enviado"><input type="checkbox" checked={cliente.enviado} onChange={() => alternarEnviado(cliente.id)} /><span>✓</span></label>
+                <div className="avatar">{cliente.nome ? cliente.nome[0].toUpperCase() : "?"}</div>
+                <div className="contact-info"><strong>{cliente.nome || "Cliente sem nome"}</strong><span>+{limparNumero(cliente.telefone).startsWith("55") ? limparNumero(cliente.telefone) : `55 ${limparNumero(cliente.telefone)}`}</span>{cliente.enviadoEm && <small>Enviado em {cliente.enviadoEm}</small>}</div>
+                <span className={cliente.enviado ? "status sent" : "status pending"}>{cliente.enviado ? "Enviado" : "Pendente"}</span>
+                <button className="whatsapp-button" type="button" onClick={() => abrirWhatsApp(cliente)}>◉ Abrir WhatsApp</button>
+                <button className="delete" type="button" aria-label={`Excluir ${cliente.nome || "cliente"}`} onClick={() => setClientes((atuais) => atuais.filter((item) => item.id !== cliente.id))}>×</button>
+              </article>
+            ))}
+          </div>
+          <p className="privacy">🔒 A lista fica salva somente neste aparelho e navegador.</p>
+        </section>
+      </div>
+      <footer>CarinhoZap • Recuperação organizada, atendimento humano. 💚</footer>
     </main>
   );
 }
